@@ -22,6 +22,7 @@ from config import (
     SOUND_MIX_VOLUME,
     TIKTOK_UPLOAD_URL,
 )
+import hadith_verify
 from hadith_picker import load_state, save_state
 
 USER_AGENT = (
@@ -459,89 +460,88 @@ def _strip_tashkeel(text):
     return " ".join("".join(out).split())
 
 
-def _extract_sharh_from_page(page, hadith):
-    """Search Dorar.net (الموسوعة الحديثية - الدرر السنية) for the hadith's
-    Arabic matn and return the clean Arabic شرح الحديث."""
-    raw_arabic = hadith.get("arabic", "")
-    # Remove expanded sallallah phrase so search tokens focus on distinct matn words
-    cleaned = raw_arabic.replace("صلى الله عليه وسلم", " ")
-    words = re.sub(r"[^\u0621-\u064A\s]", " ", cleaned).split()
-    if not words:
-        words = re.sub(r"[^\u0621-\u064A\s]", " ", raw_arabic).split()
-    if not words:
-        return ""
+CARDS_JS = """() => Array.from(document.querySelectorAll("a.xplain[xplain]"))
+    .filter(a => a.getAttribute("xplain") && a.getAttribute("xplain") !== "0")
+    .map(a => { const card = a.closest(".border-bottom") || a.parentElement?.parentElement;
+                return {x: a.getAttribute("xplain"), t: card ? card.innerText : ""}; })"""
 
+
+def _blocked(page):
+    try:
+        return "you have been blocked" in page.locator("body").inner_text(timeout=5000)
+    except Exception:
+        return False
+
+
+def _dorar_cards(page, hadith):
+    """Dorar search results for the hadith's wording, as parsed cards (grade, source, wording). Raises when Dorar blocks us."""
+    raw_arabic = hadith.get("arabic", "")
+    words = hadith_verify.norm(raw_arabic).split()
+    if not words:
+        return []
     queries = [" ".join(words[:10])]
     if len(words) > 10:
         queries.append(" ".join(words[-10:]))
     if len(words) > 6:
         queries.append(" ".join(words[:6]))
-
-    target_source = "صحيح البخاري" if hadith.get("collection") == "bukhari" else "صحيح مسلم"
-    xplain_id = None
-
+    cards = []
     for q_text in queries:
-        q = urllib.parse.quote(q_text)
-        try:
-            _safe_goto(page, f"https://dorar.net/hadith/search?q={q}", wait_until="domcontentloaded", timeout=20000)
-            xplain_id = page.evaluate(
-                """(targetSource) => {
-                    const links = Array.from(document.querySelectorAll("a.xplain[xplain]"))
-                        .filter(a => a.getAttribute("xplain") && a.getAttribute("xplain") !== "0");
-                    if (!links.length) return null;
-                    for (const a of links) {
-                        const card = a.closest(".border-bottom") || a.parentElement?.parentElement;
-                        if (card && (card.innerText || "").includes(targetSource)) {
-                            return a.getAttribute("xplain");
-                        }
-                    }
-                    return links[0].getAttribute("xplain");
-                }""",
-                target_source,
-            )
-            if xplain_id:
-                break
-        except Exception as exc:
-            print(f"fetch_sharh: search error for {q_text!r}: {exc}")
+        _safe_goto(page, f"https://dorar.net/hadith/search?q={urllib.parse.quote(q_text)}", wait_until="domcontentloaded", timeout=20000)
+        page.wait_for_timeout(2000)
+        if _blocked(page):
+            raise RuntimeError("dorar.net blocked the lookup")
+        cards = [hadith_verify.parse_card(c["x"], c["t"]) for c in page.evaluate(CARDS_JS)]
+        if any(not hadith_verify.card_problems(hadith, c) for c in cards):
+            break
+    return cards
 
-    if not xplain_id:
-        print(f"fetch_sharh: no Dorar xplain ID found for {hadith.get('id')}")
-        return ""
 
+def _explain_text(page, xplain_id):
+    """Raw text of a Dorar explain page, or None when it cannot be fetched (blocked, offline)."""
     try:
         _safe_goto(page, f"https://dorar.net/hadith/explain/{xplain_id}", wait_until="domcontentloaded", timeout=20000)
-        raw = page.locator("body").inner_text()
-        if "شرح الحديث" in raw:
-            raw = raw.split("شرح الحديث", 1)[-1].lstrip(" :：")
-        raw = raw.split("https://dorar.net")[0].strip()
-        sharh = _strip_tashkeel(raw)
-        print(f"fetch_sharh: resolved Dorar xplain={xplain_id} ({len(sharh)} chars)")
-        return sharh
+        if _blocked(page):
+            return None
+        return page.locator("body").inner_text()
     except Exception as exc:
         print(f"fetch_sharh: explain error for xplain={xplain_id}: {exc}")
-        return ""
+        return None
 
 
-def fetch_sharh(hadith, page=None):
-    """Fetch authentic Arabic sharh from Dorar.net for `hadith`.
-    Reuses `page` if provided, or opens a temporary headless Chrome session."""
+def _verify_on_page(page, hadith):
+    try:
+        cards = _dorar_cards(page, hadith)
+    except Exception as exc:
+        return hadith_verify.Verdict(False, "", [f"Dorar lookup failed: {str(exc)[:120]}"], transient=True)
+    return hadith_verify.judge(hadith, cards, lambda card: _explain_text(page, card.xplain))
+
+
+def verify_hadith(hadith, page=None):
+    """Run every verification pass (authenticity, sharh explains THIS wording, clean text) against Dorar.
+    -> hadith_verify.Verdict: ok + the sharh to post, or the reasons it was rejected (transient=True: try again later, do not reject)."""
     if not hadith or not hadith.get("arabic"):
-        return ""
+        return hadith_verify.Verdict(False, "", ["no hadith text"])
     if page is not None:
-        return _extract_sharh_from_page(page, hadith)
+        return _verify_on_page(page, hadith)
     try:
         with sync_playwright() as pw:
             browser = _browser(pw, headless=True, channel="chrome")
             try:
                 ctx = browser.new_context(user_agent=USER_AGENT)
                 ctx.add_init_script(STEALTH_JS)
-                p = ctx.new_page()
-                return _extract_sharh_from_page(p, hadith)
+                return _verify_on_page(ctx.new_page(), hadith)
             finally:
                 browser.close()
     except Exception as exc:
-        print(f"fetch_sharh: browser error: {exc}")
-        return ""
+        return hadith_verify.Verdict(False, "", [f"browser error: {str(exc)[:120]}"], transient=True)
+
+
+def fetch_sharh(hadith, page=None):
+    """The verified Arabic sharh for `hadith` (it explains this exact wording, from a صحيح card), or '' when it cannot be verified."""
+    verdict = verify_hadith(hadith, page)
+    for r in verdict.reasons:
+        print(f"fetch_sharh: {r}")
+    return verdict.sharh if verdict.ok else ""
 
 
 def post_comment(context, post_url, sharh, max_attempts=3):
@@ -718,11 +718,9 @@ def build_caption(hadith, sharh=None):
     collection = f"Sahih al-{hadith['collection'].title()}"
     lines.append(f"{collection} - Hadith {hadith['hadith_number']}")
     if sharh:
-        clean_sharh = _strip_tashkeel(sharh)
-        if len(clean_sharh) > 1300:
-            cut = clean_sharh[:1300].rfind(".")
-            clean_sharh = clean_sharh[: cut + 1] if cut > 400 else clean_sharh[:1297] + "..."
-        lines.append(f"شرح الحديث: {clean_sharh}")
+        fitted = hadith_verify.fit_sharh(_strip_tashkeel(sharh))  # whole sentences only: never cut mid-sentence, never "..."
+        if fitted and not hadith_verify.sharh_problems(fitted):
+            lines.append(f"شرح الحديث: {fitted}")
     lines.append(" ".join(CAPTION_HASHTAGS))
     return "\n".join(lines)
 

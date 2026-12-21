@@ -1,15 +1,14 @@
 import argparse
-import json
 import sys
 import traceback
+from datetime import date
 
-from hadith_picker import load_state, pick_today
-from image_gen import generate_image, generate_layers, pick_palette
+from hadith_picker import pick_verified_today
+from render import render_post
 from telegram_notify import send_telegram
-from tiktok_poster import build_caption, fetch_sharh, login, post_video
-from video_gen import generate_video
+from tiktok_poster import build_caption, login, post_video, verify_hadith
 
-from config import OUTPUT_DIR, SESSION_FILE, STATE_FILE
+from config import OUTPUT_DIR, SESSION_FILE
 
 
 def main():
@@ -29,23 +28,21 @@ def main():
             send_telegram("TikTok post FAILED\nNo TikTok session saved on the server. Log in via the dashboard (Login to TikTok -> QR).")
         sys.exit(1)
 
+    marker = OUTPUT_DIR / "last_upload_date"  # one upload attempt per day, so the cron's retries can never post twice
+    today = date.today().isoformat()
+    if not args.no_post and marker.exists() and marker.read_text() == today:
+        print("Already uploaded (or tried to) today, nothing to do.")
+        return
+
+    hadith = None
     try:
-        hadith = pick_today()
+        hadith, sharh = pick_verified_today(verify_hadith)  # authentic, and the sharh explains this exact wording
         if hadith is None:
             print("No unused hadiths left. Delete state.json to start over.")
             sys.exit(1)
 
-        state = load_state()
-        palette = pick_palette(avoid=state.get("last_palette"))
-        state["last_palette"] = palette
-        json.dump(state, open(STATE_FILE, "w", encoding="utf-8"), indent=2, ensure_ascii=False)
-        image_path = generate_image(hadith, OUTPUT_DIR / "hadith.png", palette=palette)
-        bg, txt = generate_layers(
-            hadith, OUTPUT_DIR / "hadith_bg.png", OUTPUT_DIR / "hadith_text.png", palette=palette
-        )
-        video_path = generate_video(bg, txt, OUTPUT_DIR / "hadith.mp4")
+        _image, video_path = render_post(hadith)
         print("Created:", video_path)
-        sharh = fetch_sharh(hadith)
         caption = build_caption(hadith, sharh=sharh)
         print("Caption:", caption.replace("\n", " | "))
 
@@ -53,6 +50,7 @@ def main():
             print("Skipping upload (--no-post).")
             return
 
+        marker.write_text(today)
         post_url = post_video(
             video_path, caption, post_number=hadith.get("post_number", 1),
             sharh=sharh, hadith=hadith,
@@ -60,12 +58,8 @@ def main():
     except Exception as exc:
         traceback.print_exc()
         ref = ""
-        try:
-            h = pick_today()
-            if h:
-                ref = f"\nHadith {h['collection']} #{h.get('hadith_number')} (post {h.get('post_number', '?')})"
-        except Exception:
-            pass
+        if hadith:  # never pick again here: a failed verification gives the pick back, and a new pick would consume another hadith
+            ref = f"\nHadith {hadith['collection']} #{hadith.get('hadith_number')} (post {hadith.get('post_number', '?')})"
         send_telegram(f"TikTok post FAILED\n{str(exc)[:280]}{ref}")
         sys.exit(1)
 

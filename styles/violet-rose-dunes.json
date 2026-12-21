@@ -1,0 +1,26 @@
+{
+  "name": "violet-rose-dunes",
+  "engine": "khaam",
+  "scene": "dunes",
+  "palette": "night",
+  "becomes": "dusk",
+  "stars": 160,
+  "clouds": 2,
+  "seed": 2147,
+  "moon": true,
+  "birds": false,
+  "rain": false,
+  "colors": {
+    "sky0": "#100722",
+    "sky1": "#2a1454",
+    "sky2": "#552361",
+    "sky3": "#9c3564",
+    "glow": "#ff8fab",
+    "rim": "#ffb3c6",
+    "far": "#3b1d5a",
+    "mid": "#281243",
+    "near": "#170a2d",
+    "ground": "#10061e",
+    "cloud": "#3a1f5e"
+  }
+}

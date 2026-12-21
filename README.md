@@ -125,3 +125,21 @@ Delete `state.json` to reset the rotation. Logs live in `output/bot.log` and
 ## Sharh comment
 
 Right after the video is posted, `comment_now_or_queue` comments in the same browser session (one attempt). If that fails (for example a TikTok CAPTCHA, which the bot never solves) the comment stays in `pending_comment.json` and the 17:00 UTC cron retries it once.
+
+## Verification passes (hadith_verify.py)
+
+Before anything is rendered or posted, `pick_verified_today` runs every candidate through Dorar and refuses it unless:
+
+1. a Dorar card with the same wording is graded صحيح and sourced from صحيح البخاري / صحيح مسلم;
+2. the sharh quotes (inside « ») the wording shown in the image: Dorar attaches one sharh to a whole family of narrations, so a sharh of another narration is rejected;
+3. the sharh text is clean (Arabic only, no page text, no repeated words, no "...", cut only on a full sentence).
+
+A refused hadith goes to `state.json["rejected"]` with the reason and the next shortest is tried (10 per run). If Dorar itself is unreachable nothing is posted and nothing is refused. The card font must also draw every letter of the matn and isnad, so the image cannot contain dropped letters.
+
+## Styles (classic and Khaam Motion)
+
+Posts draw from a shuffled bag of the approved recipes in `styles/*.json`, so each runs once before any repeats. `classic` is the gradient card; `khaam` recipes put the same still text card over an animated scene. Force one with `STYLE=nebula`. A failed Khaam render falls back to classic.
+
+The Khaam Motion skill must be installed at `.claude/skills/khaam-motion/`. It is git-ignored because its licence forbids republishing it. Needs Node 22+.
+
+New styles from Muse: `python muse_styles.py ask "theme"` or the dashboard's Styles page. Replies are validated, previewed (dashboard and Telegram) every 15 minutes by cron, and join the rotation only after you approve them.

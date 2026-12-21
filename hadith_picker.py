@@ -63,6 +63,11 @@ def sanitize(text):
     return " ".join("".join(out).split()).rstrip(".")
 
 
+def _letters(text):
+    """The Arabic letters of a text (no diacritics, spaces or punctuation): what must survive drawing it with the card font."""
+    return "".join(c for c in text if 0x0621 <= ord(c) <= 0x064A)
+
+
 def load_hadiths():
     global _HADITHS_CACHE, _REJECTIONS_CACHE
     if _HADITHS_CACHE is not None:
@@ -112,8 +117,11 @@ def load_hadiths():
             if re.search(r"\sتَابَعَهُ", matn):
                 reject(collection, hid, inbook, "merged narration (تابعه follow-up chains inside)")
                 continue
-            matn = sanitize(matn.replace("\ufdfa", SALLALLAH))
-            isnad = sanitize(isnad.replace("\ufdfa", SALLALLAH))
+            raw_matn, raw_isnad = matn.replace("\ufdfa", SALLALLAH), isnad.replace("\ufdfa", SALLALLAH)
+            matn, isnad = sanitize(raw_matn), sanitize(raw_isnad)
+            if _letters(raw_matn) != _letters(matn) or _letters(raw_isnad) != _letters(isnad):
+                reject(collection, hid, inbook, "the card font cannot draw some letters, so the image text would have typos")
+                continue
             if not matn:
                 reject(collection, hid, inbook, "matn has no renderable characters in the font")
                 continue
@@ -249,10 +257,15 @@ def _pick_for_date(date_str, posted, state=None):
     - A matn already posted (checked via content fingerprint) is never
       posted again, even under another id or in another collection."""
     hashes = set((state or load_state()).get("matn_hashes", []))
+    refused = {r["id"] for r in (state or load_state()).get("rejected", [])}
+    later = (state or load_state()).get("skipped_today") or {}
+    if later.get("date") == date_str:  # its sharh would not load: left out today only, it may work another day
+        refused |= set(later["ids"])
     pool = [
         h
         for h in load_hadiths()
         if h["id"] not in posted
+        and h["id"] not in refused
         and matn_fingerprint(h["arabic"]) not in hashes
         and len(h["arabic"]) <= MAX_ARABIC_LEN
         and len(h["arabic"]) >= MIN_ARABIC_LEN
@@ -372,3 +385,63 @@ def preview_next():
     choice = dict(choice)
     choice["post_number"] = len(state["history"]) + 1
     return choice
+
+
+MAX_CANDIDATES = 10
+
+
+class VerificationUnavailable(RuntimeError):
+    """The online check itself failed (Dorar blocked or offline). Nothing was verified, so nothing is posted and nothing is rejected."""
+
+
+def _undo_pick(hadith, reasons=None):
+    """Take today's pick back: it is neither posted nor remembered as used. With `reasons` it is also refused for good (state['rejected'])."""
+    state = load_state()
+    hid, today = hadith["id"], date.today().isoformat()
+    state["posted"] = [x for x in state["posted"] if x != hid]
+    fp = matn_fingerprint(hadith["arabic"])
+    if fp in state.get("matn_hashes", []):
+        state["matn_hashes"].remove(fp)
+    for i in range(len(state["history"]) - 1, -1, -1):
+        if state["history"][i].get("id") == hid:
+            del state["history"][i]
+            break
+    if (state.get("today") or {}).get("id") == hid:
+        state["today"], state["last_date"] = None, None
+    if reasons is not None:
+        state.setdefault("rejected", []).append({"id": hid, "date": today, "reasons": [str(r)[:200] for r in reasons[:3]]})
+    save_state(state)
+
+
+def pick_verified_today(verify):
+    """pick_today(), but only a hadith that passes every verification pass (see hadith_verify.py) is returned.
+    `verify(hadith)` -> hadith_verify.Verdict. A hadith that fails is refused for good and the next shortest is tried.
+    -> (hadith, sharh) or (None, None) when the pool is exhausted. Raises VerificationUnavailable when the lookup itself is down."""
+    for _ in range(MAX_CANDIDATES):
+        hadith = pick_today()
+        if hadith is None:
+            return None, None
+        cached = load_state().get("verified", {}).get(hadith["id"])
+        if cached:
+            return hadith, cached["sharh"]
+        verdict = verify(hadith)
+        if verdict.ok:
+            state = load_state()
+            state.setdefault("verified", {})[hadith["id"]] = {"sharh": verdict.sharh, "date": date.today().isoformat()}
+            save_state(state)
+            return hadith, verdict.sharh
+        if verdict.transient and any(r.startswith("sharh ") for r in verdict.reasons):
+            # Dorar answered but this one sharh did not load: try another hadith now
+            print(f"SKIPPED for today {hadith['id']}: " + " | ".join(verdict.reasons)[:400])
+            _undo_pick(hadith)
+            state, today = load_state(), date.today().isoformat()
+            later = state.get("skipped_today") or {}
+            state["skipped_today"] = {"date": today, "ids": (later["ids"] if later.get("date") == today else []) + [hadith["id"]]}
+            save_state(state)
+            continue
+        if verdict.transient:  # Dorar itself is blocked or offline: another hadith cannot be checked either
+            _undo_pick(hadith)
+            raise VerificationUnavailable("; ".join(verdict.reasons)[:300])
+        print(f"REJECTED {hadith['id']}: " + " | ".join(verdict.reasons)[:400])
+        _undo_pick(hadith, verdict.reasons)
+    raise VerificationUnavailable(f"no hadith passed verification in {MAX_CANDIDATES} candidates")

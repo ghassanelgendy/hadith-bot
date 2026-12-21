@@ -1,0 +1,2 @@
+{"name": "nebula", "engine": "khaam", "scene": "dunes", "palette": "night", "stars": 170, "clouds": 0, "seed": 4,
+ "colors": {"sky0": "#120d33", "sky1": "#271a5c", "sky2": "#5e2c74", "sky3": "#d4607c", "glow": "#ff8fa3", "rim": "#b48cff"}}

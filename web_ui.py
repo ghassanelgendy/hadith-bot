@@ -13,11 +13,12 @@ from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
 from config import OUTPUT_DIR, SESSION_FILE, STATE_FILE
-from hadith_picker import load_state, pick_today, preview_next
-from image_gen import generate_image, generate_layers, pick_palette
+from hadith_picker import load_state, pick_verified_today, preview_next
+import muse_styles
+import styles
 from manual_login import manual_login
-from tiktok_poster import build_caption, fetch_sharh, login_password, login_qr, post_video
-from video_gen import generate_video
+from tiktok_poster import build_caption, login_password, login_qr, post_video, verify_hadith
+from render import render_post
 
 HOST = "0.0.0.0"
 PORT = int(os.environ.get("DASHBOARD_PORT", "1517"))
@@ -119,33 +120,19 @@ def cancel_job():
         return False
 
 
-def _palette_for_next_post():
-    state = load_state()
-    palette = pick_palette(avoid=state.get("last_palette"))
-    state["last_palette"] = palette
-    json.dump(state, open(STATE_FILE, "w", encoding="utf-8"), indent=2, ensure_ascii=False)
-    return palette
-
-
 def job_generate():
-    hadith = pick_today()
+    hadith, _sharh = pick_verified_today(verify_hadith)
     if hadith is None:
         raise RuntimeError("No unused hadiths left. Delete state.json to start over.")
-    generate_image(hadith, OUTPUT_DIR / "hadith.png", palette=_palette_for_next_post())
+    render_post(hadith)
     log(f"Generated card for {hadith['id']}")
 
 
 def job_post():
-    hadith = pick_today()
+    hadith, sharh = pick_verified_today(verify_hadith)
     if hadith is None:
         raise RuntimeError("No unused hadiths left. Delete state.json to start over.")
-    palette = _palette_for_next_post()
-    generate_image(hadith, OUTPUT_DIR / "hadith.png", palette=palette)
-    bg, txt = generate_layers(
-        hadith, OUTPUT_DIR / "hadith_bg.png", OUTPUT_DIR / "hadith_text.png", palette=palette
-    )
-    video = generate_video(bg, txt, OUTPUT_DIR / "hadith.mp4")
-    sharh = fetch_sharh(hadith)
+    _image, video = render_post(hadith)
     caption = build_caption(hadith, sharh=sharh)
     post_video(video, caption, post_number=hadith.get("post_number", 1), sharh=sharh, hadith=hadith)
     log(f"Posted {hadith['id']}")
@@ -155,11 +142,7 @@ def job_generate_next():
     nxt = preview_next()
     if nxt is None:
         raise RuntimeError("No unused hadiths left. Delete state.json to start over.")
-    generate_image(nxt, OUTPUT_DIR / "hadith_next.png")
-    bg, txt = generate_layers(
-        nxt, OUTPUT_DIR / "hadith_next_bg.png", OUTPUT_DIR / "hadith_next_text.png"
-    )
-    generate_video(bg, txt, OUTPUT_DIR / "hadith_next.mp4")
+    render_post(nxt, stem="hadith_next")
     with open(OUTPUT_DIR / "next_preview.json", "w") as f:
         json.dump({"id": nxt["id"], "post_number": nxt.get("post_number", 1)}, f)
     log(f"Generated next-post preview #{nxt.get('post_number', 1)} ({nxt['id']})")
@@ -380,6 +363,7 @@ input[type=text],input[type=password]{padding:10px;width:100%;border:1px solid #
 <div class="wrap">
 <header>
 <h1>Daily Hadith Bot</h1>
+<a href="/styles" style="color:inherit">Styles</a>
 <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
 <span class="badge no" id="sessionBadge">TikTok: ?</span>
 <span class="muted" id="postedCount" style="font-size:12px"></span>
@@ -656,6 +640,22 @@ setInterval(refresh,3000); refresh();
 </body></html>"""
 
 
+def styles_page():
+    """Approved and pending styles. Every name here passed styles.validate, so it is safe to put in HTML."""
+    button = '<form method="post" action="/styles/{0}" style="display:inline"><input type="hidden" name="name" value="{1}"><button>{2}</button></form> '
+    pending = "".join(
+        f'<h3>{n}</h3><video src="/pending/{n}.mp4" controls playsinline width="270"></video><p>'
+        + button.format("approve", n, "Approve") + button.format("reject", n, "Reject") + "</p>"
+        for n in styles.load_all(styles.PENDING_DIR)
+    ) or "<p>Nothing waiting.</p>"
+    return f"""<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Styles</title><body style="font-family:system-ui;max-width:600px;margin:auto;padding:16px">
+<p><a href="/">Back</a></p><h2>In rotation</h2><p>{", ".join(styles.load_all())}</p>
+<h2>Waiting for you</h2>{pending}
+<h2>Ask Muse</h2><form method="post" action="/styles/ask"><input name="idea" placeholder="theme (optional)" maxlength="200">
+<button>Ask for 3 styles</button></form><p>Previews show here and on Telegram once Muse answers.</p>"""
+
+
 class Handler(BaseHTTPRequestHandler):
     server_version = "HadithBot/1.0"
 
@@ -699,6 +699,14 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/logout":
             extra = [("Set-Cookie", f"{COOKIE}=; Path=/; Max-Age=0; HttpOnly; SameSite=Lax")]
             return self._send(200, b"Logged out. <a href='/login'>Login again</a>", extra=extra)
+        if path == "/styles":
+            return self._send(200, styles_page().encode())
+        if path.startswith("/pending/"):
+            name = path[len("/pending/"):].removesuffix(".mp4")
+            vid = styles.PENDING_DIR / f"{name}.mp4"
+            if not styles.NAME.fullmatch(name) or not vid.exists():
+                return self._send(404, b"not found")
+            return self._send(200, vid.read_bytes(), ctype="video/mp4")
         if path == "/api/status":
             return self._json(status_payload())
         if path == "/hadith.png":
@@ -735,6 +743,20 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(200, b"bad")
         if not self._authorized():
             return self._send(401, b"unauthorized")
+        if path.startswith("/styles/"):
+            length = min(int(self.headers.get("Content-Length", 0)), 4096)
+            form = parse_qs(self.rfile.read(length).decode() or "")
+            action = path[len("/styles/"):]
+            try:
+                if action == "ask":
+                    log(f"Muse style request: {muse_styles.ask(form.get('idea', [''])[0][:200])}")
+                elif action in ("approve", "reject"):
+                    getattr(muse_styles, action)(form.get("name", [""])[0])
+                else:
+                    return self._send(404, b"not found")
+            except Exception as exc:
+                log(f"Style {action} failed: {exc}")
+            return self._redirect("/styles")
         if path == "/api/generate":
             ok = run_job("generate card", job_generate)
             return self._json({"ok": ok}, 200 if ok else 409)

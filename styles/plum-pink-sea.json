@@ -1,0 +1,27 @@
+{
+  "name": "plum-pink-sea",
+  "engine": "khaam",
+  "scene": "sea",
+  "palette": "dusk",
+  "becomes": "night",
+  "stars": 190,
+  "clouds": 3,
+  "seed": 7315,
+  "moon": true,
+  "birds": false,
+  "rain": false,
+  "colors": {
+    "sky0": "#0d0620",
+    "sky1": "#24104d",
+    "sky2": "#4c1f5e",
+    "sky3": "#8f2f63",
+    "glow": "#ff7d9c",
+    "rim": "#ffa8bf",
+    "far": "#331a57",
+    "mid": "#221040",
+    "near": "#140a2b",
+    "ground": "#0e061c",
+    "water": "#2a1654",
+    "cloud": "#2f1a52"
+  }
+}

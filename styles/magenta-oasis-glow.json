@@ -1,0 +1,27 @@
+{
+  "name": "magenta-oasis-glow",
+  "engine": "khaam",
+  "scene": "oasis",
+  "palette": "night",
+  "becomes": "dawn",
+  "stars": 110,
+  "clouds": 1,
+  "seed": 4820,
+  "moon": true,
+  "birds": true,
+  "rain": false,
+  "colors": {
+    "sky0": "#160a2e",
+    "sky1": "#351763",
+    "sky2": "#6b2768",
+    "sky3": "#b04a6d",
+    "glow": "#ffa0a8",
+    "rim": "#ffc2b0",
+    "far": "#432066",
+    "mid": "#2e1549",
+    "near": "#1b0d33",
+    "ground": "#130824",
+    "water": "#3d2066",
+    "cloud": "#47256e"
+  }
+}

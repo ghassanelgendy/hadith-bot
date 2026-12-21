@@ -9,6 +9,7 @@ import sys
 import time
 import urllib.parse
 import urllib.request
+import uuid
 
 from config import BASE_DIR
 
@@ -44,3 +45,24 @@ def send_telegram(message, retries=len(RETRY_DELAYS) + 1):
         if attempt < retries:
             time.sleep(RETRY_DELAYS[min(attempt - 1, len(RETRY_DELAYS) - 1)])
     return False
+
+
+def send_telegram_video(path, caption=""):
+    """Upload one video (stdlib multipart). Never raises, like send_telegram."""
+    token, chat_id = _config()
+    if not token or not chat_id:
+        return False
+    boundary = uuid.uuid4().hex
+    body = b""
+    for name, value in (("chat_id", chat_id), ("caption", caption[:1024]), ("supports_streaming", "true")):
+        body += f'--{boundary}\r\nContent-Disposition: form-data; name="{name}"\r\n\r\n{value}\r\n'.encode()
+    try:
+        body += (f'--{boundary}\r\nContent-Disposition: form-data; name="video"; filename="{path.name}"\r\n'
+                 "Content-Type: video/mp4\r\n\r\n").encode() + path.read_bytes() + f"\r\n--{boundary}--\r\n".encode()
+        request = urllib.request.Request(f"https://api.telegram.org/bot{token}/sendVideo", data=body,
+                                         headers={"Content-Type": f"multipart/form-data; boundary={boundary}"})
+        with urllib.request.urlopen(request, timeout=120) as resp:
+            return bool(json.load(resp).get("ok"))
+    except Exception as exc:  # never print the URL: it contains the token
+        print(f"[notify] video failed ({type(exc).__name__})", file=sys.stderr)
+        return False
