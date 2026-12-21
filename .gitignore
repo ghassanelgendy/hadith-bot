@@ -19,3 +19,4 @@ pending_comment.json
 # Khaam Motion skill: licensed, never publish it
 .claude/skills/khaam-motion/
 styles/pending/
+.tiktok-login-profile/
