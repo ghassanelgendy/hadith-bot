@@ -864,7 +864,8 @@ def _newest_own_video(context, username=None):
     p = context.new_page()
     try:
         _safe_goto(p, "https://www.tiktok.com/tiktokstudio/content", wait_until="domcontentloaded", timeout=45000)
-        p.wait_for_timeout(4000)
+        p.wait_for_selector("a[href*='/video/']", state="attached", timeout=30000)  # the table loads late
+        p.wait_for_timeout(2000)
         vid = p.evaluate("""() => {
             const anchors = document.querySelectorAll("a[href*='/video/']");
             for (const a of anchors) {
