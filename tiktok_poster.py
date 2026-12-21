@@ -124,6 +124,8 @@ def login(login_timeout_seconds=600):
 
 def session_ok():
     """False when TikTok sends the saved session to its login page. Run before the day's one upload attempt."""
+    if not SESSION_FILE.exists():
+        return False
     with sync_playwright() as pw:
         browser = _browser(pw, headless=True, channel="chrome")
         try:

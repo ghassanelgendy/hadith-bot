@@ -39,18 +39,26 @@ _job = {"status": "idle", "message": "", "started": None, "finished": None, "can
 _job_lock = threading.Lock()
 
 # ── preview cache ──────────────────────────────────────────────────────────
-_preview_cache = {"value": None, "ts": 0}
-_PREVIEW_TTL = 60  # seconds between re-picks
+_preview_cache = {"value": None, "ts": 0, "busy": False}
+_PREVIEW_TTL = 1800  # the next pick only changes after a post; finding it needs the network
+
+
+def _refresh_preview():
+    try:
+        _preview_cache["value"] = preview_next()
+    except Exception as exc:
+        log(f"Next-hadith preview unavailable: {exc}")
+    finally:
+        _preview_cache["ts"] = time.time()
+        _preview_cache["busy"] = False
 
 
 def _cached_preview():
-    now = time.time()
-    if now - _preview_cache["ts"] < _PREVIEW_TTL and _preview_cache["value"] is not None:
-        return _preview_cache["value"]
-    result = preview_next()
-    _preview_cache["value"] = result
-    _preview_cache["ts"] = now
-    return result
+    """Never waits: the status page polls every 3 seconds, so the lookup runs once in the background."""
+    if not _preview_cache["busy"] and time.time() - _preview_cache["ts"] >= _PREVIEW_TTL:
+        _preview_cache["busy"] = True
+        threading.Thread(target=_refresh_preview, daemon=True).start()
+    return _preview_cache["value"]
 
 
 def _invalidate_preview():
