@@ -78,7 +78,7 @@ def recipes_in(text):
 
 def preview(recipe):
     import khaam_render
-    from hadith_picker import preview_next
+    from hadeethenc import preview_next
 
     hadith = preview_next()
     image, video = styles.PENDING_DIR / f"{recipe['name']}.png", styles.PENDING_DIR / f"{recipe['name']}.mp4"

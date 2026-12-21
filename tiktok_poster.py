@@ -122,6 +122,21 @@ def login(login_timeout_seconds=600):
         return True
 
 
+def session_ok():
+    """False when TikTok sends the saved session to its login page. Run before the day's one upload attempt."""
+    with sync_playwright() as pw:
+        browser = _browser(pw, headless=True, channel="chrome")
+        try:
+            context = browser.new_context(storage_state=str(SESSION_FILE), user_agent=USER_AGENT)
+            context.add_init_script(STEALTH_JS)
+            page = context.new_page()
+            _safe_goto(page, TIKTOK_UPLOAD_URL)
+            page.wait_for_timeout(8000)
+            return "/login" not in page.url
+        finally:
+            browser.close()
+
+
 def _login_context(browser):
     context = browser.new_context(
         user_agent=USER_AGENT,
@@ -716,7 +731,7 @@ def build_caption(hadith, sharh=None):
     if hadith["narrator"]:
         lines.append(_clean_pbuh(hadith["narrator"]))
     collection = f"Sahih al-{hadith['collection'].title()}"
-    lines.append(f"{collection} - Hadith {hadith['hadith_number']}")
+    lines.append(hadith.get("reference_en") or f"{collection} - Hadith {hadith['hadith_number']}")
     if sharh:
         fitted = hadith_verify.fit_sharh(_strip_tashkeel(sharh))  # whole sentences only: never cut mid-sentence, never "..."
         if fitted and not hadith_verify.sharh_problems(fitted):

@@ -93,7 +93,7 @@ def draw_text_block(draw, hadith, side):
     ref = ImageFont.truetype(ARABIC_FONT, 34)
     draw_centered(
         draw,
-        f"من {collection} • حديث رقم {arabic_digits(hadith['hadith_number'])}",
+        hadith.get("reference_ar") or f"من {collection} • حديث رقم {arabic_digits(hadith['hadith_number'])}",
         TOP + 315,
         ref,
         TEXT_MUTED,

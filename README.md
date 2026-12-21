@@ -143,3 +143,7 @@ Posts draw from a shuffled bag of the approved recipes in `styles/*.json`, so ea
 The Khaam Motion skill must be installed at `.claude/skills/khaam-motion/`. It is git-ignored because its licence forbids republishing it. Needs Node 22+.
 
 New styles from Muse: `python muse_styles.py ask "theme"` or the dashboard's Styles page. Replies are validated, previewed (dashboard and Telegram) every 15 minutes by cron, and join the rotation only after you approve them.
+
+## Source and verification (HadeethEnc)
+
+The daily hadith comes from the [HadeethEnc](https://hadeethenc.com) public API (`hadeethenc.py`), with its Arabic explanation and English translation. It is used only when graded صحيح, attributed to al-Bukhari, Muslim or both, not mentioned as abrogated, and fully drawable by the card font. This replaces the Dorar lookup and the local Bukhari/Muslim files as the daily source.

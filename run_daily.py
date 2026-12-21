@@ -3,10 +3,10 @@ import sys
 import traceback
 from datetime import date
 
-from hadith_picker import pick_verified_today
+import hadeethenc
 from render import render_post
 from telegram_notify import send_telegram
-from tiktok_poster import build_caption, login, post_video, verify_hadith
+from tiktok_poster import build_caption, login, post_video, session_ok
 
 from config import OUTPUT_DIR, SESSION_FILE
 
@@ -36,7 +36,9 @@ def main():
 
     hadith = None
     try:
-        hadith, sharh = pick_verified_today(verify_hadith)  # authentic, and the sharh explains this exact wording
+        if not args.no_post and not session_ok():  # leaves today's attempt unused, so a later run can post
+            raise RuntimeError("TikTok session expired. Log in on the dashboard: Login with QR.")
+        hadith, sharh = hadeethenc.pick_today()  # graded صحيح, from al-Bukhari and/or Muslim, with its explanation
         if hadith is None:
             print("No unused hadiths left. Delete state.json to start over.")
             sys.exit(1)

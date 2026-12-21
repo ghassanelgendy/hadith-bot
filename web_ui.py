@@ -13,11 +13,12 @@ from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
 from config import OUTPUT_DIR, SESSION_FILE, STATE_FILE
-from hadith_picker import load_state, pick_verified_today, preview_next
+from hadeethenc import pick_today, preview_next
+from hadith_picker import load_state
 import muse_styles
 import styles
 from manual_login import manual_login
-from tiktok_poster import build_caption, login_password, login_qr, post_video, verify_hadith
+from tiktok_poster import build_caption, login_password, login_qr, post_video
 from render import render_post
 
 HOST = "0.0.0.0"
@@ -121,7 +122,7 @@ def cancel_job():
 
 
 def job_generate():
-    hadith, _sharh = pick_verified_today(verify_hadith)
+    hadith, _sharh = pick_today()
     if hadith is None:
         raise RuntimeError("No unused hadiths left. Delete state.json to start over.")
     render_post(hadith)
@@ -129,7 +130,7 @@ def job_generate():
 
 
 def job_post():
-    hadith, sharh = pick_verified_today(verify_hadith)
+    hadith, sharh = pick_today()
     if hadith is None:
         raise RuntimeError("No unused hadiths left. Delete state.json to start over.")
     _image, video = render_post(hadith)
@@ -214,7 +215,7 @@ def status_payload():
     history = []
     for entry in reversed(state.get("history", [])):
         collection = entry.get("collection", "")
-        label = f"Sahih al-{collection.title()}" if collection else ""
+        label = f"Sahih al-{collection.title()}" if collection in ("bukhari", "muslim") else collection
         history.append(
             {
                 "date": entry.get("date"),
