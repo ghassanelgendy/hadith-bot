@@ -20,3 +20,9 @@ pending_comment.json
 .claude/skills/khaam-motion/
 styles/pending/
 .tiktok-login-profile/
+
+# Saved copy of the TikTok sound (fetched again when missing)
+assets/sound_*
+
+# Licensed Khaam skills and PDFs: this repo is public, never upload them
+Khaam/

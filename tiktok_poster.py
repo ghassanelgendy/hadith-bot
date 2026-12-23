@@ -13,6 +13,7 @@ from playwright.sync_api import sync_playwright
 from zxingcpp import read_barcodes
 
 from config import (
+    ASSETS_DIR,
     CAPTION_HASHTAGS,
     OUTPUT_DIR,
     PENDING_COMMENT_FILE,
@@ -336,7 +337,7 @@ def _find_sound(search):
                 page.on("request", on_req)
                 for attempt in range(3):
                     try:
-                        page.goto(search, wait_until="networkidle", timeout=60000)
+                        page.goto(search, wait_until="domcontentloaded", timeout=60000)  # networkidle may never come
                         break
                     except Exception as exc:
                         if attempt < 2 and ("ERR_NETWORK_CHANGED" in str(exc) or "timeout" in str(exc).lower()):
@@ -423,20 +424,34 @@ def _find_sound(search):
             browser.close()
 
 
+def _sound_cache(search):
+    """Local copy of a fixed TikTok sound, named by its id (None for keyword searches, which vary)."""
+    match = re.search(r"/music/.*?(\d{10,})", search)
+    return ASSETS_DIR / f"sound_{match.group(1)}.bin" if match else None
+
+
 def _mix_sound(video_path, search=SOUND_MIX_SEARCH, volume=SOUND_MIX_VOLUME):
     """Embed a TikTok sound into the video with ffmpeg so the posted video
     reliably plays it. Returns the new video path (original is untouched)."""
     video_path = Path(video_path)
-    sound = _find_sound(search)
-    if not sound:
-        print(f"mix_sound: no sound found for {search!r}, posting without sound")
-        return str(video_path)
-    print(f"mix_sound: found {sound['title']!r} by {sound.get('author', '')} ({sound.get('duration')}s)")
+    cache = _sound_cache(search)
+    cached = cache is not None and cache.exists()
+    if cached:
+        print("mix_sound: using saved sound", cache.name)
+    else:
+        sound = _find_sound(search)
+        if not sound:
+            print(f"mix_sound: no sound found for {search!r}, posting without sound")
+            return str(video_path)
+        print(f"mix_sound: found {sound['title']!r} by {sound.get('author', '')} ({sound.get('duration')}s)")
     audio_tmp = Path(video_path).parent / f"_sound_{video_path.stem}.bin"
     try:
-        req = urllib.request.Request(sound["url"], headers=_session_headers())
-        audio_tmp.write_bytes(urllib.request.urlopen(req, timeout=90).read())
-        print(f"mix_sound: downloaded {audio_tmp.stat().st_size} bytes")
+        if cached:
+            audio_tmp.write_bytes(cache.read_bytes())
+        else:
+            req = urllib.request.Request(sound["url"], headers=_session_headers())
+            audio_tmp.write_bytes(urllib.request.urlopen(req, timeout=90).read())
+            print(f"mix_sound: downloaded {audio_tmp.stat().st_size} bytes")
         from imageio_ffmpeg import get_ffmpeg_exe
 
         out = video_path.with_name(f"{video_path.stem}_snd.mp4")
@@ -456,6 +471,13 @@ def _mix_sound(video_path, search=SOUND_MIX_SEARCH, volume=SOUND_MIX_VOLUME):
             print("mix_sound: ffmpeg failed:", r.stderr[-200:])
             return str(video_path)
         print("mix_sound: mixed audio into", out.name)
+        if cache is not None and not cached:  # saved only once ffmpeg has proved it is real audio
+            try:
+                part = cache.with_suffix(".part")
+                part.write_bytes(audio_tmp.read_bytes())
+                part.replace(cache)
+            except OSError as exc:  # the video already has its sound, so carry on
+                print("mix_sound: could not save the sound for next time:", exc)
         return str(out)
     except Exception as exc:
         print(f"mix_sound: failed ({type(exc).__name__}: {exc}) - posting without sound")
@@ -949,6 +971,13 @@ def _wait_upload_done(page, timeout=180):
 
 
 def _recover(page, video_path):
+    try:
+        # A leftover "video you were editing wasn't saved" banner from a failed try.
+        if "wasn\u2019t saved" in (page.locator("body").inner_text() or ""):
+            page.get_by_role("button", name="Discard", exact=True).first.click(timeout=5000)
+            page.wait_for_timeout(1500)
+    except Exception:
+        pass
     retry = page.get_by_role("button", name="Retry", exact=True).first
     try:
         if retry.count():
@@ -978,22 +1007,30 @@ def _is_initial_screen(page):
     return "select videos to upload" in body.lower() or "or drag and drop them here" in body.lower()
 
 
+INITIAL_SCREEN_GRACE = 60  # seconds
+
+
 def _fill_editor(page, caption, post_number, cover_path, video_path, max_attempts=3, include_extras=True):
     for attempt in range(1, max_attempts + 1):
         try:
             deadline = time.time() + 150
+            # The empty upload screen stays up (with a spinner) for a while after
+            # a file is attached; re-attaching then restarts the upload forever.
+            attached_at = time.time()
             while True:
                 if _studio_error(page):
                     print(f"editor attempt {attempt}: error screen, recovering")
                     if not _recover(page, video_path):
                         raise RuntimeError("studio error screen; retry did not recover")
                     deadline = time.time() + 150
+                    attached_at = time.time()
                     continue
-                if _is_initial_screen(page):
+                if _is_initial_screen(page) and time.time() - attached_at > INITIAL_SCREEN_GRACE:
                     print(f"editor attempt {attempt}: studio reset to upload screen, re-uploading")
                     if not _recover(page, video_path):
                         raise RuntimeError("studio reset; retry did not recover")
                     deadline = time.time() + 150
+                    attached_at = time.time()
                     continue
                 # Studio uses [data-e2e="post_caption"] or a contenteditable div
                 caption_ready = (
