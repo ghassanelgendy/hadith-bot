@@ -13,3 +13,11 @@ The owner asked for this on 2026-12-24. When a change is finished, commit and pu
 - Never push half-finished work, and never on a timer.
 - Tell the owner in one line what was pushed.
 - This repository is PUBLIC: anything pushed can be read by anybody. Never add the `Khaam/` files, they are licensed.
+
+## ICM Workflow Navigation
+- Entry catalog: [AGENTS.md](AGENTS.md)
+- Pipeline map (factory vs. product, active crons, stage order): [CONTEXT.md](CONTEXT.md)
+- Stage contracts:
+  - [01_pick-and-verify](workflows/01_pick-and-verify/CONTEXT.md) — HadeethEnc fetch, authenticity & font checks
+  - [02_render](workflows/02_render/CONTEXT.md) — Calligraphy card/video render & Muse style ingest
+  - [03_publish-and-notify](workflows/03_publish-and-notify/CONTEXT.md) — Vocal audio mix, TikTok upload & Telegram alert
